@@ -101,3 +101,7 @@ Supabase does not store or refresh Google provider tokens. Until encrypted
 per-user token storage is added, users must sign out and sign in again after
 their Google provider token expires. Do not use this temporary approach for
 scheduled or unattended sends.
+
+## Credits
+
+The original prototype was built together with Ryan Zhou.
