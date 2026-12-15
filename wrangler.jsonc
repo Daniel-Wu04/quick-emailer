@@ -1,0 +1,14 @@
+// Settings for the Worker: where its code is, how the pages are served next to it, and logging.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "quick-emailer",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-09-25",
+  "assets": {
+    // Any address that is not a built file serves the page shell, so links into the app open on reload.
+    "not_found_handling": "single-page-application",
+    // Requests under /api/ always reach the Worker's code first, never the static files.
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": true }
+}

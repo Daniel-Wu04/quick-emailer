@@ -1,0 +1,18 @@
+// Entry point for `tsc -b`: type-checks the pages, the Worker, the config files and the tests as four projects.
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./tsconfig.web.json"
+    },
+    {
+      "path": "./tsconfig.worker.json"
+    },
+    {
+      "path": "./tsconfig.node.json"
+    },
+    {
+      "path": "./test/tsconfig.json"
+    }
+  ]
+}

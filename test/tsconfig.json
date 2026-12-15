@@ -1,0 +1,25 @@
+// Type-check settings for the tests in test/, which run inside the Worker runtime.
+{
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "strict": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "target": "ES2022",
+    "skipLibCheck": true,
+    "tsBuildInfoFile": "../node_modules/.tmp/test.tsbuildinfo",
+    "noUncheckedIndexedAccess": true,
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "@cloudflare/vitest-plugin/types"
+    ]
+  },
+  "include": [
+    ".",
+    "../src/worker",
+    "../worker-configuration.d.ts"
+  ]
+}

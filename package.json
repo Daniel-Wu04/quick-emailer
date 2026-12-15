@@ -1,24 +1,32 @@
 {
-  "name": "quick-emailer-frontend",
+  "name": "quick-emailer",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "types": "wrangler types --strict-vars=false",
     "lint": "oxlint src",
     "format": "oxfmt src"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
+    "hono": "4.13.11",
     "lucide-react": "1.31.0",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "1.60.2",
+    "@cloudflare/vitest-plugin": "1.2.8",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
@@ -26,8 +34,9 @@
     "oxfmt": "0.61.0",
     "oxlint": "1.76.0",
     "oxlint-tsgolint": "7.0.2001",
-    "typescript": "5.9.3",
-    "vite": "8.0.13"
-  },
-  "type": "module"
+    "typescript": "6.0.3",
+    "vite": "8.3.3",
+    "vitest": "4.1.11",
+    "wrangler": "4.141.0"
+  }
 }
