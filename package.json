@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "types": "wrangler types --strict-vars=false",
+    "types": "wrangler types --env-file=.dev.vars.example --strict-vars=false",
     "lint": "oxlint src",
     "format": "oxfmt src"
   },

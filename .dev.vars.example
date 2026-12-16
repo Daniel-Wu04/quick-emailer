@@ -1,0 +1,4 @@
+# Local settings for the Worker. Copy this file to .dev.vars and fill in the two values.
+# They are the same two public values the pages use (see .env.example).
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_your-key
