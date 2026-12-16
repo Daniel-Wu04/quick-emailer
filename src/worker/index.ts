@@ -1,4 +1,4 @@
-// The Worker: answers /api/health, the Gmail routes under /api/gmail/ (sign-in status), and a
+// The Worker: answers /api/health, the Gmail routes under /api/gmail/ (sign-in status and sending one email), and a
 // JSON 404 for any other /api/ address. All other addresses are served as static pages.
 // Every /api/ reply is marked uncacheable and not to be content-sniffed.
 import { Hono } from "hono";
