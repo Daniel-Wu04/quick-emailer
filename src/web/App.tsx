@@ -15,6 +15,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Pencil,
   Plus,
   Send,
   ShieldCheck,
@@ -28,6 +29,7 @@ import type { DeliveryResult } from './emailHistory';
 import { EmailHistory } from './HistoryScreen';
 import { apiUrl, responseError } from './api';
 import { isSupabaseConfigured, supabase } from './supabase';
+import { createSignOff, deleteSignOff, joinSignOff, loadSignOffs, renameSignOff, saveSignOffs, selectSignOff, setSignOffText, SIGN_OFF_LABEL_MAX_LENGTH, SIGN_OFF_MAX_LENGTH, type SavedSignOff, type SignOffStore } from './signOff';
 
 type View = 'dashboard' | 'emails' | 'history';
 type SendMode = 'now' | 'later';
@@ -312,7 +314,10 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [fileName, setFileName] = useState('');
   const [subject, setSubject] = useState('A quick note for {name}');
-  const [body, setBody] = useState('Hi {name},\n\nI wanted to reach out with a quick update for the team at {company}.\n\nWould {time} work for a short conversation?\n\nBest,\nRyan');
+  const [body, setBody] = useState('Hi {name},\n\nI wanted to reach out with a quick update for the team at {company}.\n\nWould {time} work for a short conversation?');
+  const signOffUser = demoMode ? null : userId;
+  const [signOffStore, setSignOffStore] = useState<SignOffStore>(() => loadSignOffs(signOffUser));
+  const fullBody = joinSignOff(body, signOffStore.items.find((item) => item.id === signOffStore.selectedId)?.text ?? '');
   const [previewIndex, setPreviewIndex] = useState(0);
   const [sendMode, setSendMode] = useState<SendMode>('now');
   const [scheduledAt, setScheduledAt] = useState('');
@@ -322,9 +327,14 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
 
   const columns = useMemo(() => recipients.length ? Object.keys(recipients[0]) : ['email', 'name', 'company', 'time'], [recipients]);
   const invalidCount = recipients.filter((row) => !emailPattern.test(row.email ?? '')).length;
-  const placeholders = useMemo(() => [...new Set([...subject.matchAll(templatePattern), ...body.matchAll(templatePattern)].map((match) => match[1]))], [subject, body]);
+  const placeholders = useMemo(() => [...new Set([...subject.matchAll(templatePattern), ...fullBody.matchAll(templatePattern)].map((match) => match[1]))], [subject, fullBody]);
   const missing = placeholders.filter((item) => !columns.includes(item));
   const previewRow = recipients[previewIndex] ?? sampleRecipients[0];
+
+  function updateSignOffs(next: SignOffStore) {
+    setSignOffStore(next);
+    saveSignOffs(signOffUser, next);
+  }
 
   function downloadTemplate() {
     const csv = 'email,name,company,time\nperson@example.com,Jamie,Example Co.,9:00 AM\n';
@@ -378,7 +388,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
         const deliveries: DeliveryResult[] = recipients.map((recipient) => ({
           recipient,
           renderedSubject: renderTemplate(subject, recipient),
-          renderedBody: renderTemplate(body, recipient),
+          renderedBody: renderTemplate(fullBody, recipient),
           status: 'queued',
         }));
         const id = demoMode
@@ -387,7 +397,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
               userId: userId!,
               senderEmail,
               subjectTemplate: subject,
-              bodyTemplate: body,
+              bodyTemplate: fullBody,
               status: 'scheduled',
               scheduledAt: scheduledDate.toISOString(),
               deliveries,
@@ -413,7 +423,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
         }
         for (const row of recipients) {
           const renderedSubject = renderTemplate(subject, row);
-          const renderedBody = renderTemplate(body, row);
+          const renderedBody = renderTemplate(fullBody, row);
           const response = await fetch(apiUrl('/gmail/messages'), {
             method: 'POST',
             headers: {
@@ -455,7 +465,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
         deliveries.push(...recipients.map((recipient) => ({
           recipient,
           renderedSubject: renderTemplate(subject, recipient),
-          renderedBody: renderTemplate(body, recipient),
+          renderedBody: renderTemplate(fullBody, recipient),
           status: 'sent' as const,
           sentAt: new Date().toISOString(),
         })));
@@ -472,7 +482,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
             userId: userId!,
             senderEmail,
             subjectTemplate: subject,
-            bodyTemplate: body,
+            bodyTemplate: fullBody,
             status: campaignStatus,
             deliveries,
             startedAt,
@@ -505,8 +515,8 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
       <div className="workspace-panel">
         {step === 0 && <TemplateStep downloadTemplate={downloadTemplate} />}
         {step === 1 && <UploadStep recipients={recipients} fileName={fileName} invalidCount={invalidCount} onBrowse={() => fileInput.current?.click()} useSampleData={useSampleData} />}
-        {step === 2 && <WriteStep subject={subject} setSubject={setSubject} body={body} setBody={setBody} columns={columns} missing={missing} insertVariable={insertVariable} previewRow={previewRow} />}
-        {step === 3 && <PreviewStep recipients={recipients} previewIndex={previewIndex} setPreviewIndex={setPreviewIndex} subject={subject} body={body} />}
+        {step === 2 && <WriteStep subject={subject} setSubject={setSubject} body={body} setBody={setBody} previewBody={fullBody} signOffPicker={<SignOffPicker store={signOffStore} onChange={updateSignOffs} />} columns={columns} missing={missing} insertVariable={insertVariable} previewRow={previewRow} />}
+        {step === 3 && <PreviewStep recipients={recipients} previewIndex={previewIndex} setPreviewIndex={setPreviewIndex} subject={subject} body={fullBody} />}
         {step === 4 && <SendStep recipients={recipients} subject={subject} sendMode={sendMode} setSendMode={setSendMode} scheduledAt={scheduledAt} setScheduledAt={setScheduledAt} demoMode={demoMode} senderEmail={senderEmail} />}
         <input ref={fileInput} hidden type="file" accept=".csv,text/csv" onChange={loadFile} />
         {message && <div className={message.includes('Successfully') || message.includes('saved') || message.includes('complete') ? 'result-message success' : 'result-message'}>{message}</div>}
@@ -527,8 +537,95 @@ function UploadStep({ recipients, fileName, invalidCount, onBrowse, useSampleDat
   return <div className="single-step"><span className="step-kicker">STEP 2 OF 5</span><h2>Upload your recipients</h2><p>Choose the completed CSV. We’ll validate email addresses before you continue.</p><button className={`upload-zone ${recipients.length ? 'loaded' : ''}`} onClick={onBrowse}>{recipients.length ? <><span className="upload-icon success"><CheckCircle2 /></span><strong>{fileName}</strong><span>{recipients.length} recipients · {invalidCount ? `${invalidCount} need attention` : 'All email addresses look good'}</span><small>Click to replace this file</small></> : <><span className="upload-icon"><UploadCloud /></span><strong>Drop your CSV here or choose a file</strong><span>CSV up to 5 MB</span></>}</button><button className="text-button" onClick={useSampleData}>Use sample recipients instead</button>{recipients.length > 0 && <div className="recipient-preview"><div><strong>Recipient preview</strong><span>{recipients.length} total rows</span></div>{recipients.slice(0, 3).map((row, index) => <div className="recipient-row" key={`${row.email}-${index}`}><span className="row-avatar">{(row.name || row.email || '?').slice(0, 1).toUpperCase()}</span><div><strong>{row.name || 'Unnamed recipient'}</strong><span>{row.email}</span></div><b className={emailPattern.test(row.email ?? '') ? 'valid' : 'invalid'}>{emailPattern.test(row.email ?? '') ? 'Valid' : 'Check email'}</b></div>)}</div>}</div>;
 }
 
-function WriteStep({ subject, setSubject, body, setBody, columns, missing, insertVariable, previewRow }: { subject: string; setSubject: (value: string) => void; body: string; setBody: (value: string) => void; columns: string[]; missing: string[]; insertVariable: (value: string) => void; previewRow: Recipient }) {
-  return <div className="composer-grid"><div className="composer-form"><div><span className="step-kicker">STEP 3 OF 5</span><h2>Write once, personalize every email</h2></div><label>Subject<input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Email subject" /></label><label>Message<textarea value={body} onChange={(event) => setBody(event.target.value)} rows={12} /></label><div><span className="field-label">Insert a variable</span><div className="variable-list">{columns.filter((column) => column !== 'email').map((column) => <button key={column} onClick={() => insertVariable(column)}>{`{${column}}`}</button>)}</div></div>{missing.length > 0 && <div className="inline-error">Missing columns: {missing.join(', ')}</div>}</div><div className="live-preview"><div className="preview-label"><span>LIVE PREVIEW</span><b>Recipient 1</b></div><div className="mail-preview"><div className="mail-meta"><span>To</span><strong>{previewRow.email}</strong><span>Subject</span><strong>{renderTemplate(subject, previewRow)}</strong></div><div className="mail-body">{renderTemplate(body, previewRow)}</div></div></div></div>;
+function SignOffEditor({ item, store, onChange, menu, focusTitle }: { item: SavedSignOff; store: SignOffStore; onChange: (next: SignOffStore) => void; menu: React.ReactNode; focusTitle: boolean }) {
+  const [title, setTitle] = useState(item.label);
+  const [titleError, setTitleError] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const titleInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focusTitle) return;
+    titleInput.current?.focus();
+    titleInput.current?.select();
+  }, [focusTitle]);
+
+  function rename(value: string) {
+    setTitle(value);
+    setConfirmingDelete(false);
+    const result = renameSignOff(store, item.id, value);
+    if (result.ok) {
+      setTitleError('');
+      onChange(result.store);
+    } else {
+      setTitleError(result.error);
+    }
+  }
+
+  function editText(value: string) {
+    setConfirmingDelete(false);
+    onChange(setSignOffText(store, item.id, value));
+  }
+
+  function remove() {
+    if (!confirmingDelete) {
+      setConfirmingDelete(true);
+      return;
+    }
+    onChange(deleteSignOff(store, item.id));
+  }
+
+  return <>
+    <div className="signoff-bar">
+      <input ref={titleInput} className="signoff-title" aria-label="Sign-off title" title="Click to rename" value={title} maxLength={SIGN_OFF_LABEL_MAX_LENGTH} onChange={(event) => rename(event.target.value)} onBlur={() => { setTitle(item.label); setTitleError(''); }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+      <Pencil className="signoff-pencil" size={14} aria-hidden="true" />
+      {menu}
+    </div>
+    {titleError && <div className="inline-error signoff-error">{titleError}</div>}
+    <textarea className="signoff-text" aria-label="Sign-off text" value={item.text} onChange={(event) => editText(event.target.value)} rows={4} maxLength={SIGN_OFF_MAX_LENGTH} placeholder={'Best,\nYour name\nYour title'} />
+    <button type="button" className="signoff-delete" onClick={remove} onBlur={() => setConfirmingDelete(false)}>{confirmingDelete ? 'Click again to delete' : 'Delete'}</button>
+  </>;
+}
+
+function SignOffPicker({ store, onChange }: { store: SignOffStore; onChange: (next: SignOffStore) => void }) {
+  const selected = store.items.find((item) => item.id === store.selectedId) ?? null;
+  const [notice, setNotice] = useState('');
+  const [focusId, setFocusId] = useState<string | null>(null);
+
+  function choose(value: string) {
+    setNotice('');
+    if (value === 'new') {
+      const result = createSignOff(store);
+      if (!result.ok) {
+        setNotice(result.error);
+        return;
+      }
+      setFocusId(result.store.selectedId);
+      onChange(result.store);
+      return;
+    }
+    setFocusId(null);
+    onChange(selectSignOff(store, value === 'none' ? null : value));
+  }
+
+  function list(className: string) {
+    return <select className={className} aria-label="Choose a sign-off" value={selected ? selected.id : 'none'} onChange={(event) => choose(event.target.value)}>
+      <option value="none">No sign-off</option>
+      {store.items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+      <option value="new">+ New sign-off…</option>
+    </select>;
+  }
+
+  return <div className="signoff">
+    <span className="field-label">Sign-off</span>
+    {selected
+      ? <SignOffEditor key={selected.id} item={selected} store={store} onChange={onChange} menu={list('signoff-switch')} focusTitle={focusId === selected.id} />
+      : <div className="signoff-bar">{list('signoff-switch signoff-switch-full')}</div>}
+    {notice && <div className="inline-error signoff-error">{notice}</div>}
+  </div>;
+}
+
+function WriteStep({ subject, setSubject, body, setBody, previewBody, signOffPicker, columns, missing, insertVariable, previewRow }: { subject: string; setSubject: (value: string) => void; body: string; setBody: (value: string) => void; previewBody: string; signOffPicker: React.ReactNode; columns: string[]; missing: string[]; insertVariable: (value: string) => void; previewRow: Recipient }) {
+  return <div className="composer-grid"><div className="composer-form"><div><span className="step-kicker">STEP 3 OF 5</span><h2>Write once, personalize every email</h2></div><label>Subject<input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Email subject" /></label><label>Message<textarea value={body} onChange={(event) => setBody(event.target.value)} rows={12} /></label><div><span className="field-label">Insert a variable</span><div className="variable-list">{columns.filter((column) => column !== 'email').map((column) => <button key={column} onClick={() => insertVariable(column)}>{`{${column}}`}</button>)}</div></div>{signOffPicker}{missing.length > 0 && <div className="inline-error">Missing columns: {missing.join(', ')}</div>}</div><div className="live-preview"><div className="preview-label"><span>LIVE PREVIEW</span><b>Recipient 1</b></div><div className="mail-preview"><div className="mail-meta"><span>To</span><strong>{previewRow.email}</strong><span>Subject</span><strong>{renderTemplate(subject, previewRow)}</strong></div><div className="mail-body">{renderTemplate(previewBody, previewRow)}</div></div></div></div>;
 }
 
 function PreviewStep({ recipients, previewIndex, setPreviewIndex, subject, body }: { recipients: Recipient[]; previewIndex: number; setPreviewIndex: (value: number) => void; subject: string; body: string }) {
@@ -625,7 +722,7 @@ export default function App() {
         {view === 'dashboard' && <Dashboard history={history} scheduled={scheduled} loading={historyLoading} error={historyError} goToEmails={() => setView('emails')} openHistory={openHistory} />}
         {view === 'history' && session?.access_token && <EmailHistory accessToken={session.access_token} initialCampaignId={selectedHistoryCampaignId} />}
         {view === 'history' && demoMode && <section className="page-content"><EmptyState icon={<Mail />} title="History is unavailable in demo mode" detail="Sign in with Google to save and retrieve recipient delivery records." /></section>}
-        {view === 'emails' && <EmailWorkspace demoMode={demoMode} accessToken={session?.access_token || null} providerToken={providerToken} userId={session?.user.id || null} senderEmail={senderEmail} onSent={(record) => setHistory((items) => [record, ...items])} onScheduled={(record) => setScheduled((items) => [record, ...items])} />}
+        {view === 'emails' && <EmailWorkspace key={demoMode ? 'demo' : session?.user.id ?? 'none'} demoMode={demoMode} accessToken={session?.access_token || null} providerToken={providerToken} userId={session?.user.id || null} senderEmail={senderEmail} onSent={(record) => setHistory((items) => [record, ...items])} onScheduled={(record) => setScheduled((items) => [record, ...items])} />}
       </main>
     </div>
   );
