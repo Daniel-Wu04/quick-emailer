@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { saveEmailCampaign } from './emailHistory';
 import type { DeliveryResult } from './emailHistory';
 import { EmailHistory } from './HistoryScreen';
@@ -55,6 +55,8 @@ type CampaignApiRecord = {
 };
 
 const steps = ['Template', 'Upload', 'Write', 'Preview', 'Send'];
+// The largest recipient file the page reads, as the upload step says.
+const MAX_CSV_BYTES = 5 * 1024 * 1024;
 const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const templatePattern = /{\s*([a-zA-Z_]\w*)\s*}/g;
 async function retrieveEmailHistory(accessToken: string): Promise<CampaignRecord[]> {
@@ -87,20 +89,20 @@ async function retrieveEmailHistory(accessToken: string): Promise<CampaignRecord
 
 const sampleRecipients: Recipient[] = [
   {
-    email: 'maya@example.com',
-    name: 'Maya',
+    email: 'daniel@example.com',
+    name: 'Daniel',
     company: 'Northstar Studio',
     time: '9:00 AM',
   },
   {
-    email: 'alex@example.com',
-    name: 'Alex',
+    email: 'kylie@example.com',
+    name: 'Kylie',
     company: 'Juniper Labs',
     time: '9:30 AM',
   },
   {
-    email: 'sam@example.com',
-    name: 'Sam',
+    email: 'chris@example.com',
+    name: 'Chris',
     company: 'Field Notes Co.',
     time: '10:00 AM',
   },
@@ -345,10 +347,31 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
     URL.revokeObjectURL(link.href);
   }
 
-  async function loadFile(event: ChangeEvent<HTMLInputElement>) {
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (!file) return;
-    const rows = parseCsv(await file.text());
+    // Cleared so choosing the same file again, after fixing it, is noticed.
+    event.target.value = '';
+    if (file) void loadFile(file);
+  }
+
+  // Reads a chosen or dropped file. One that is refused leaves the recipients already loaded as they were.
+  async function loadFile(file: File) {
+    if (!/\.csv$/i.test(file.name)) {
+      setMessage('Choose a file that ends in .csv.');
+      return;
+    }
+    if (file.size > MAX_CSV_BYTES) {
+      setMessage('This file is too large. Use a CSV of 5 MB or less.');
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setMessage('This file could not be read. Try choosing it again.');
+      return;
+    }
+    const rows = parseCsv(text);
     setRecipients(rows);
     setFileName(file.name);
     setPreviewIndex(0);
@@ -514,11 +537,11 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
       <Stepper current={step} setStep={setStep} />
       <div className="workspace-panel">
         {step === 0 && <TemplateStep downloadTemplate={downloadTemplate} />}
-        {step === 1 && <UploadStep recipients={recipients} fileName={fileName} invalidCount={invalidCount} onBrowse={() => fileInput.current?.click()} useSampleData={useSampleData} />}
+        {step === 1 && <UploadStep recipients={recipients} fileName={fileName} invalidCount={invalidCount} onBrowse={() => fileInput.current?.click()} onDropFile={(file) => void loadFile(file)} useSampleData={useSampleData} />}
         {step === 2 && <WriteStep subject={subject} setSubject={setSubject} body={body} setBody={setBody} previewBody={fullBody} signOffPicker={<SignOffPicker store={signOffStore} onChange={updateSignOffs} />} columns={columns} missing={missing} insertVariable={insertVariable} previewRow={previewRow} />}
         {step === 3 && <PreviewStep recipients={recipients} previewIndex={previewIndex} setPreviewIndex={setPreviewIndex} subject={subject} body={fullBody} />}
         {step === 4 && <SendStep recipients={recipients} subject={subject} sendMode={sendMode} setSendMode={setSendMode} scheduledAt={scheduledAt} setScheduledAt={setScheduledAt} demoMode={demoMode} senderEmail={senderEmail} />}
-        <input ref={fileInput} hidden type="file" accept=".csv,text/csv" onChange={loadFile} />
+        <input ref={fileInput} hidden type="file" accept=".csv,text/csv" onChange={chooseFile} />
         {message && <div className={message.includes('Successfully') || message.includes('saved') || message.includes('complete') ? 'result-message success' : 'result-message'}>{message}</div>}
         <footer className="workspace-footer">
           <button className="secondary-button" onClick={() => setStep((current) => Math.max(0, current - 1))} disabled={step === 0}><ArrowLeft size={17} /> Back</button>
@@ -530,11 +553,18 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
 }
 
 function TemplateStep({ downloadTemplate }: { downloadTemplate: () => void }) {
-  return <div className="step-layout"><div className="step-copy"><span className="step-kicker">STEP 1 OF 5</span><h2>Start with the right columns</h2><p>Download the template, add one recipient per row, and keep the first row as your column names.</p><div className="tip-card"><strong>Required column</strong><code>email</code><span>Add any custom fields you want, such as name, company, or appointment time.</span></div></div><div className="template-card"><div className="sheet-art"><FileSpreadsheet size={32} /><div><strong>quick-email-template.csv</strong><span>email · name · company · time</span></div></div><div className="sample-table"><div><b>email</b><b>name</b><b>company</b></div><div><span>maya@…</span><span>Maya</span><span>Northstar</span></div><div><span>alex@…</span><span>Alex</span><span>Juniper</span></div></div><button className="secondary-button full" onClick={downloadTemplate}><Download size={17} /> Download CSV template</button></div></div>;
+  return <div className="step-layout"><div className="step-copy"><span className="step-kicker">STEP 1 OF 5</span><h2>Start with the right columns</h2><p>Download the template, add one recipient per row, and keep the first row as your column names.</p><div className="tip-card"><strong>Required column</strong><code>email</code><span>Add any custom fields you want, such as name, company, or appointment time.</span></div></div><div className="template-card"><div className="sheet-art"><FileSpreadsheet size={32} /><div><strong>quick-email-template.csv</strong><span>email · name · company · time</span></div></div><div className="sample-table"><div><b>email</b><b>name</b><b>company</b></div><div><span>daniel@…</span><span>Daniel</span><span>Northstar</span></div><div><span>kylie@…</span><span>Kylie</span><span>Juniper</span></div></div><button className="secondary-button full" onClick={downloadTemplate}><Download size={17} /> Download CSV template</button></div></div>;
 }
 
-function UploadStep({ recipients, fileName, invalidCount, onBrowse, useSampleData }: { recipients: Recipient[]; fileName: string; invalidCount: number; onBrowse: () => void; useSampleData: () => void }) {
-  return <div className="single-step"><span className="step-kicker">STEP 2 OF 5</span><h2>Upload your recipients</h2><p>Choose the completed CSV. We’ll validate email addresses before you continue.</p><button className={`upload-zone ${recipients.length ? 'loaded' : ''}`} onClick={onBrowse}>{recipients.length ? <><span className="upload-icon success"><CheckCircle2 /></span><strong>{fileName}</strong><span>{recipients.length} recipients · {invalidCount ? `${invalidCount} need attention` : 'All email addresses look good'}</span><small>Click to replace this file</small></> : <><span className="upload-icon"><UploadCloud /></span><strong>Drop your CSV here or choose a file</strong><span>CSV up to 5 MB</span></>}</button><button className="text-button" onClick={useSampleData}>Use sample recipients instead</button>{recipients.length > 0 && <div className="recipient-preview"><div><strong>Recipient preview</strong><span>{recipients.length} total rows</span></div>{recipients.slice(0, 3).map((row, index) => <div className="recipient-row" key={`${row.email}-${index}`}><span className="row-avatar">{(row.name || row.email || '?').slice(0, 1).toUpperCase()}</span><div><strong>{row.name || 'Unnamed recipient'}</strong><span>{row.email}</span></div><b className={emailPattern.test(row.email ?? '') ? 'valid' : 'invalid'}>{emailPattern.test(row.email ?? '') ? 'Valid' : 'Check email'}</b></div>)}</div>}</div>;
+function UploadStep({ recipients, fileName, invalidCount, onBrowse, onDropFile, useSampleData }: { recipients: Recipient[]; fileName: string; invalidCount: number; onBrowse: () => void; onDropFile: (file: File) => void; useSampleData: () => void }) {
+  // The whole step takes a dropped file: one let go beside the box would otherwise open in the tab and lose the draft.
+  function dropFile(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (file) onDropFile(file);
+  }
+
+  return <div className="single-step" onDragOver={(event) => event.preventDefault()} onDrop={dropFile}><span className="step-kicker">STEP 2 OF 5</span><h2>Upload your recipients</h2><p>Choose the completed CSV. We’ll validate email addresses before you continue.</p><button className={`upload-zone ${recipients.length ? 'loaded' : ''}`} onClick={onBrowse}>{recipients.length ? <><span className="upload-icon success"><CheckCircle2 /></span><strong>{fileName}</strong><span>{recipients.length} recipients · {invalidCount ? `${invalidCount} need attention` : 'All email addresses look good'}</span><small>Click to replace this file</small></> : <><span className="upload-icon"><UploadCloud /></span><strong>Drop your CSV here or choose a file</strong><span>CSV up to 5 MB</span></>}</button><button className="text-button" onClick={useSampleData}>Use sample recipients instead</button>{recipients.length > 0 && <div className="recipient-preview"><div><strong>Recipient preview</strong><span>{recipients.length} total rows</span></div>{recipients.slice(0, 3).map((row, index) => <div className="recipient-row" key={`${row.email}-${index}`}><span className="row-avatar">{(row.name || row.email || '?').slice(0, 1).toUpperCase()}</span><div><strong>{row.name || 'Unnamed recipient'}</strong><span>{row.email}</span></div><b className={emailPattern.test(row.email ?? '') ? 'valid' : 'invalid'}>{emailPattern.test(row.email ?? '') ? 'Valid' : 'Check email'}</b></div>)}</div>}</div>;
 }
 
 function SignOffEditor({ item, store, onChange, menu, focusTitle }: { item: SavedSignOff; store: SignOffStore; onChange: (next: SignOffStore) => void; menu: React.ReactNode; focusTitle: boolean }) {
