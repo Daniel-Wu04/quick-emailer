@@ -37,6 +37,11 @@ import { createSignOff, deleteSignOff, joinSignOff, loadSignOffs, renameSignOff,
 type View = 'dashboard' | 'emails' | 'history' | 'account';
 type SendMode = 'now' | 'later';
 
+// Hidden until they really work (D22): "Schedule for later" saves a record but nothing sends it yet, and the
+// Dashboard and Email history screens ask for addresses the Worker does not have yet.
+const SHOW_SCHEDULING: boolean = false;
+const SHOW_HISTORY_SCREENS: boolean = false;
+
 // How a trip to Google ended, when this page load is the return from it.
 const gmailReturn = readGmailReturn();
 // Shown while the person is at Google in another tab; replaced once the connection is seen.
@@ -257,9 +262,9 @@ function Sidebar({ view, setView, onLogout, email, status }: { view: View; setVi
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="sidebar-brand"><Logo /><span>Quick Emailer</span><button className="sidebar-close" onClick={() => setOpen(false)}><X size={20} /></button></div>
         <nav>
-          <button className={view === 'dashboard' ? 'active' : ''} onClick={() => { setView('dashboard'); setOpen(false); }}><Gauge />Dashboard</button>
+          {SHOW_HISTORY_SCREENS && <button className={view === 'dashboard' ? 'active' : ''} onClick={() => { setView('dashboard'); setOpen(false); }}><Gauge />Dashboard</button>}
           <button className={view === 'emails' ? 'active' : ''} onClick={() => { setView('emails'); setOpen(false); }}><Mail />Emails</button>
-          <button className={view === 'history' ? 'active' : ''} onClick={() => { setView('history'); setOpen(false); }}><History />Email history</button>
+          {SHOW_HISTORY_SCREENS && <button className={view === 'history' ? 'active' : ''} onClick={() => { setView('history'); setOpen(false); }}><History />Email history</button>}
           <button className={view === 'account' ? 'active' : ''} onClick={() => { setView('account'); setOpen(false); }}><UserRound />Account</button>
         </nav>
         <div className="sidebar-bottom">
@@ -671,7 +676,7 @@ function PreviewStep({ recipients, previewIndex, setPreviewIndex, subject, body 
 }
 
 function SendStep({ recipients, subject, sendMode, setSendMode, scheduledAt, setScheduledAt, demoMode, fromLabel, needsGmail, gmailMessage, gmailBusy, onConnectGmail }: { recipients: Recipient[]; subject: string; sendMode: SendMode; setSendMode: (mode: SendMode) => void; scheduledAt: string; setScheduledAt: (value: string) => void; demoMode: boolean; fromLabel: string; needsGmail: boolean; gmailMessage: string; gmailBusy: boolean; onConnectGmail: () => void }) {
-  return <div className="send-step"><div><span className="step-kicker">STEP 5 OF 5</span><h2>Choose when to send</h2><p>Check the summary, then send immediately or schedule for later.</p></div><div className="send-summary"><div><span>From</span><strong data-testid="send-from">{fromLabel}</strong></div><div><span>Recipients</span><strong>{recipients.length}</strong></div><div><span>Subject</span><strong>{subject}</strong></div></div>{needsGmail && <div className="gconn-notice" data-testid="gconn-notice"><div><strong>Gmail is not connected.</strong><span>Connect it once to send from your own address. Your draft stays here.</span>{gmailMessage && <em data-testid="gconn-notice-message">{gmailMessage}</em>}</div><button type="button" className="secondary-button" data-testid="gconn-notice-connect" onClick={onConnectGmail} disabled={gmailBusy}>{gmailBusy ? 'Opening Google…' : 'Connect Gmail'}</button></div>}<div className="send-mode-grid"><button className={sendMode === 'now' ? 'selected' : ''} onClick={() => setSendMode('now')}><span><Send /></span><div><strong>Send now</strong><p>Start sending after final confirmation.</p></div><i>{sendMode === 'now' && <Check />}</i></button><button className={sendMode === 'later' ? 'selected' : ''} onClick={() => setSendMode('later')}><span><CalendarClock /></span><div><strong>Schedule for later</strong><p>Choose the date and local time.</p></div><i>{sendMode === 'later' && <Check />}</i></button></div>{sendMode === 'later' && <label className="schedule-field">Send date and time<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>}<div className="send-warning"><ShieldCheck /><span>{demoMode ? 'Preview mode is active. No real messages will leave Gmail.' : 'Once Gmail accepts a message it cannot be recalled from this app.'}</span></div></div>;
+  return <div className="send-step"><div><span className="step-kicker">STEP 5 OF 5</span><h2>{SHOW_SCHEDULING ? 'Choose when to send' : 'Check and send'}</h2><p>{SHOW_SCHEDULING ? 'Check the summary, then send immediately or schedule for later.' : 'Check the summary, then send.'}</p></div><div className="send-summary"><div><span>From</span><strong data-testid="send-from">{fromLabel}</strong></div><div><span>Recipients</span><strong>{recipients.length}</strong></div><div><span>Subject</span><strong>{subject}</strong></div></div>{needsGmail && <div className="gconn-notice" data-testid="gconn-notice"><div><strong>Gmail is not connected.</strong><span>Connect it once to send from your own address. Your draft stays here.</span>{gmailMessage && <em data-testid="gconn-notice-message">{gmailMessage}</em>}</div><button type="button" className="secondary-button" data-testid="gconn-notice-connect" onClick={onConnectGmail} disabled={gmailBusy}>{gmailBusy ? 'Opening Google…' : 'Connect Gmail'}</button></div>}{SHOW_SCHEDULING && <div className="send-mode-grid"><button className={sendMode === 'now' ? 'selected' : ''} onClick={() => setSendMode('now')}><span><Send /></span><div><strong>Send now</strong><p>Start sending after final confirmation.</p></div><i>{sendMode === 'now' && <Check />}</i></button><button className={sendMode === 'later' ? 'selected' : ''} onClick={() => setSendMode('later')}><span><CalendarClock /></span><div><strong>Schedule for later</strong><p>Choose the date and local time.</p></div><i>{sendMode === 'later' && <Check />}</i></button></div>}{sendMode === 'later' && <label className="schedule-field">Send date and time<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>}<div className="send-warning"><ShieldCheck /><span>{demoMode ? 'Preview mode is active. No real messages will leave Gmail.' : 'Once Gmail accepts a message it cannot be recalled from this app.'}</span></div></div>;
 }
 
 function GmailPanel({ gmail, error, message, busy, onConnect, onDisconnect, onRetry }: { gmail: GmailStatus | null; error: string; message: string; busy: boolean; onConnect: () => void; onDisconnect: () => void; onRetry: () => void }) {
@@ -837,7 +842,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!session?.access_token || demoMode) return;
+    if (!SHOW_HISTORY_SCREENS || !session?.access_token || demoMode) return;
     let active = true;
     void retrieveEmailHistory(session.access_token)
       .then((records) => {

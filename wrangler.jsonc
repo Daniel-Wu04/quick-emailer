@@ -1,9 +1,15 @@
-// Settings for the Worker: where its code is, how the pages are served next to it, its database, and logging.
+// Settings for the Worker: where its code is, its address, how the pages are served next to it, its database, and
+// logging.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "quick-emailer",
   "main": "./src/worker/index.ts",
   "compatibility_date": "2026-09-25",
+  // The one public address (D1). Cloudflare makes its DNS record and certificate on the first deploy. The spare
+  // workers.dev and preview addresses stay off: Google's return address is registered for this one only.
+  "routes": [{ "pattern": "emailer.danielwu.me", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     // Any address that is not a built file serves the page shell, so links into the app open on reload.
     "not_found_handling": "single-page-application",

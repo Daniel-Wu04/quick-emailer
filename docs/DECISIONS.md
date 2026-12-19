@@ -401,3 +401,34 @@ and [D1 local development](https://developers.cloudflare.com/d1/best-practices/l
 Google's pages on
 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
 and [reading a Gmail profile](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile).
+
+### D22. The site goes online now, and scheduling and attachments follow
+
+This replaces the order in D20. The site goes online at the address from D1
+first, with sending now as its one way to send. After that, in this order:
+sending from the server, a real "Schedule for later", and attachments.
+
+Hidden until they work: "Schedule for later", which saves a record that
+nothing sends yet, and the Dashboard and Email history screens, whose
+server part has not moved to the Worker yet. Sends are still saved to the
+history while its screens are hidden.
+
+Why: the tool can be used right away, and scheduling runs on Cloudflare's
+timer, which is better tested where it will really run.
+
+What this changes in D14: it turned down going online before the history
+screen had moved. The site now does that, with the screen hidden. D14
+otherwise stands: the Google app is published once the home page line and
+the privacy page are there. Until then people are added as test users, and
+each has to connect Gmail again every seven days.
+
+What it costs: each later piece needs its own deploy.
+
+Scheduling stays in the plan. Cloudflare can run the Worker every minute on
+a timer, and its free plan allows this. The free plan also allows only 50
+outside requests in each run, so a long list is sent over several minutes.
+
+Sources: Cloudflare's pages on
+[cron triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/),
+[limits](https://developers.cloudflare.com/workers/platform/limits/) and
+[custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
