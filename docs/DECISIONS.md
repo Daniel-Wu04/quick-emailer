@@ -215,3 +215,189 @@ be confirmed on Google's page before the build.
 Order: after D7's step 3. The privacy page written for step 3 already
 says what the app does with Drive, so it is not rewritten later. The
 design of the two buttons is settled in its own round before any build.
+
+## 2026-12-18
+
+### D16. The list is asked through a database function, by the server and by the row rules
+
+D2 has the server check the list on every call. The server does this by
+calling a small database function that answers one question: is the
+person making this call on the list? The function is called with that
+person's own sign-in token, so it can only ever answer about them. When
+the answer is no, the server replies 403.
+
+The same function is added to the row rules of the two history tables.
+The pages save history rows straight to the database, without passing
+through the server, so a check in the server alone would not cover them.
+With the rule in the database, a person taken off the list can no longer
+read or add history rows, even while still signed in.
+
+Turned down:
+
+- Giving the server Supabase's secret key so it can read the list table
+  itself. That key skips the row rules on every table; a leak would
+  expose everyone's history, and it would be one more secret to keep.
+- Checking in the server only, and leaving the history tables as they
+  are until saving moves to the server (D7, step 5).
+
+Cost: one more request to the database on every server call, and a third
+migration file.
+
+### D17. People sign in with an address and a password; the owner creates each account
+
+This replaces the sign-in part of D2. "Continue with Google" is no longer
+the way in. A person signs in with an email address and a password, and
+connects Gmail afterwards, inside the app (D18). There is still no
+sign-up page: the owner creates each account himself and passes on the
+address and a starting password.
+
+Why: with Google as the way in, anyone who pressed the button was sent to
+Google and then turned away, which looked broken. Now the page shows a
+sign-in form and the demo (D3), and there is nothing for a stranger to be
+rejected from. It also fits D4: the app is for a few named people.
+
+What stays from D2: the list, the check when a user record is created,
+and the check on every call (D16). They are the second lock if public
+sign-up is ever switched on by mistake.
+
+Turned down:
+
+- Keeping Google sign-in and adding an "invite-only" message.
+- A sign-up page for listed addresses. It needs a confirmation email, and
+  Supabase's own sender only delivers to the project team's addresses, so
+  it would need a separate mail service. Leaving the confirmation out is
+  not safe: anyone who knew a listed address could sign up as that person.
+- Open sign-up with the list only on sending: unlisted people would hold
+  accounts, which D2 set out to prevent.
+
+Source: Supabase's page on
+[custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp).
+
+### D18. Gmail is connected once, and the server keeps the connection
+
+This moves D7's step 4 ahead of going online. A signed-in person clicks
+"Connect Gmail" one time. The server itself sends them to Google, receives
+the long-lived permission Google gives back, and stores it. From then on
+the server renews access by itself; the person does not connect again.
+
+Why: Google's access lasts about an hour, and nothing kept the permission
+that renews it, so people had to reconnect every hour. Renewing needs the
+Google app's own secret, which can never be put in a browser, so the
+connection has to be run by the server.
+
+What follows from it: Supabase's Google sign-in is switched off, so no one
+reaches Google through the app without an account.
+
+Limits: while the Google app is in "testing" the permission still ends
+after seven days (D5); it becomes lasting when the app is published (D14).
+Google can also end it, for example when the person removes the app's
+access; they then connect once more.
+
+Turned down: attaching the Google account through Supabase's identity
+linking. Smaller to build, but marked beta, still dropping every hour,
+and replaced as soon as step 4 was built.
+
+Where the permission is stored and how it is protected is settled in D19.
+
+Sources: Supabase's page on
+[identity linking](https://supabase.com/docs/guides/auth/auth-identity-linking);
+Google's pages on
+[OAuth for web server apps](https://developers.google.com/identity/protocols/oauth2/web-server)
+and [when a refresh token stops working](https://developers.google.com/identity/protocols/oauth2).
+
+### D19. The Gmail permission is stored on Cloudflare, where only the server can read it
+
+The long-lived permission from D18 is kept in a store attached to the
+Worker. That store has no public address: only the Worker's code can
+read it. The permission is saved encrypted, with a key that exists only
+as one of the Worker's secrets.
+
+Why: it is the most sensitive thing the app holds. Whoever has it,
+together with the Google app's secret, can send mail as that person. It
+is also readable when no person is present, which sending in the
+background and scheduled sending (D7, steps 5 and 6) will need, so it is
+not moved later.
+
+What it costs: data now lives in two places. Deleting an account in
+Supabase does not remove the stored permission, so taking a person off
+the app has one more step: their permission is removed and withdrawn at
+Google.
+
+Turned down:
+
+- A Supabase table reached through a database function called with the
+  person's own sign-in token. One home for all data, but it only works
+  while the person is signed in.
+- A Supabase table read with Supabase's secret key, turned down for the
+  same reason as in D16.
+
+### D20. Scheduling and attachments are built before the site goes online
+
+This changes the order in D7. Sending from the server (step 5) and a real
+"Schedule for later" (step 6) move ahead of going online (step 3), and
+attaching files to an email is added as a new step.
+
+The order is now:
+
+1. Sign in with an address and a password (D17).
+2. Connect Gmail once (D18, D19, D21).
+3. A live send through the app, run on the owner's laptop, to the owner's
+   own addresses only.
+4. The list check on every call (D16).
+5. Send from the server, so a send no longer needs the browser tab.
+6. "Schedule for later" sends at the chosen time.
+7. Attach files to an email.
+8. Online at the address from D1, with the Google app published (D14).
+
+Why: the owner wants the site to launch complete, and scheduling and
+attachments both lean on the stored Gmail permission, which is built
+anyway in step 2.
+
+What it costs: the site goes online later, by about four more pieces.
+
+Scheduling is ours to build. Google's send call takes only the message;
+its pages list no way to ask for a later delivery. Attachments need no new
+Google permission: the send-only permission already asked for covers them.
+
+Sources: Google's pages on
+[sending a message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
+the [message fields](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages)
+and [uploads](https://developers.google.com/workspace/gmail/api/guides/uploads).
+
+### D21. The Gmail permission is kept in a Cloudflare database, and any approved Gmail account can be connected
+
+The store from D19 is D1, Cloudflare's SQL database, with one row for each
+person.
+
+Why: a change is seen at once, so disconnecting stops sending
+immediately. The same database can later hold the scheduled sends, which
+the server has to read when nobody is signed in.
+
+Turned down: Cloudflare's key-value store. Less to set up, but a change
+can take a minute or more to be seen everywhere, and scheduling would
+still need a database.
+
+Where it shows: the Account page has a Gmail panel to connect and
+disconnect. When Gmail is not connected, the last step of writing an
+email shows a notice with the same button instead of letting a send fail.
+
+Which mailbox: a person may connect any Gmail account they approve at
+Google; it does not have to be the address they sign in with. The app
+shows the connected address as "From". The server also asks Google for
+that address, since the send-only permission by itself does not reveal
+it.
+
+What it costs: a one-time step when going online, creating the database
+on Cloudflare and applying its migration.
+
+The key that seals the stored permissions is set once and kept. If it is
+ever changed or lost, the stored permissions can no longer be opened:
+each person's is removed at their next send and they connect Gmail again.
+Their earlier approval stays listed at Google until they remove it there.
+
+Sources: Cloudflare's pages on
+[how KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)
+and [D1 local development](https://developers.cloudflare.com/d1/best-practices/local-development/);
+Google's pages on
+[OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+and [reading a Gmail profile](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile).

@@ -64,6 +64,24 @@ h1, h2, .sidebar-brand, .login-brand, .mobile-brand { font-family: 'Manrope', sa
 .login-divider::before, .login-divider::after { content: ''; height: 1px; background: var(--line); flex: 1; }
 .login-card > .text-button { width: 100%; }
 .terms { color: #8a93a6; font-size: 12px; line-height: 1.55; text-align: center; margin: 26px auto 0; max-width: 340px; }
+.login-form, .account-form { display: grid; gap: 14px; }
+.login-form label, .account-form label { display: grid; gap: 7px; font-size: 13px; font-weight: 700; }
+.login-form input, .account-form input { width: 100%; border: 1px solid #ccd4e0; border-radius: 9px; padding: 12px; color: var(--ink); background: white; outline: none; }
+.login-form input:focus, .account-form input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px #e4e9ff; }
+.login-form .primary-button { margin-top: 6px; }
+.account-panel { padding: 34px; max-width: 520px; }
+.account-form .primary-button { justify-self: start; margin-top: 6px; }
+.account-panel .account-message { margin-top: 16px; }
+.gconn-panel { display: grid; gap: 12px; justify-items: start; margin-bottom: 22px; }
+.gconn-panel h2 { margin: 0; }
+.gconn-panel p { margin: 0; font-size: 14px; }
+.gconn-note { color: var(--muted); line-height: 1.5; }
+.gconn-message { width: 100%; border-radius: 9px; padding: 11px 13px; font-size: 14px; background: #f6f8fb; border: 1px solid var(--line); color: var(--ink); }
+.gconn-notice { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin: 0 0 22px; padding: 14px 16px; border-radius: 12px; border: 1px solid #f3d9a4; background: #fff8e8; font-size: 13px; }
+.gconn-notice > div { display: grid; gap: 4px; }
+.gconn-notice span { color: var(--muted); }
+.gconn-notice em { font-style: normal; color: var(--ink); }
+.gconn-notice .secondary-button { flex: none; }
 .inline-error, .result-message { border-radius: 9px; padding: 11px 13px; margin-top: 12px; color: #a73946; background: #fff0f2; border: 1px solid #ffd4da; font-size: 14px; }
 
 /* App shell */

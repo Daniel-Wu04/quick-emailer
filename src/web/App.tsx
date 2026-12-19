@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   Gauge,
   History,
+  KeyRound,
   LogOut,
   Mail,
   Menu,
@@ -20,20 +21,33 @@ import {
   Send,
   ShieldCheck,
   UploadCloud,
+  UserRound,
   X,
 } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
-import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, SubmitEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { saveEmailCampaign } from './emailHistory';
 import type { DeliveryResult } from './emailHistory';
 import { EmailHistory } from './HistoryScreen';
-import { apiUrl, responseError } from './api';
+import { AccessEndedError, ACCESS_ENDED_MESSAGE, apiUrl, responseError } from './api';
 import { isSupabaseConfigured, supabase } from './supabase';
+import { disconnectGmail, fetchGmailStatus, GMAIL_RETURN_MESSAGES, readGmailReturn, startGmailConnect, type GmailStatus } from './gmailConnection';
 import { createSignOff, deleteSignOff, joinSignOff, loadSignOffs, renameSignOff, saveSignOffs, selectSignOff, setSignOffText, SIGN_OFF_LABEL_MAX_LENGTH, SIGN_OFF_MAX_LENGTH, type SavedSignOff, type SignOffStore } from './signOff';
 
-type View = 'dashboard' | 'emails' | 'history';
+type View = 'dashboard' | 'emails' | 'history' | 'account';
 type SendMode = 'now' | 'later';
+
+// How a trip to Google ended, when this page load is the return from it.
+const gmailReturn = readGmailReturn();
+// Shown while the person is at Google in another tab; replaced once the connection is seen.
+const GMAIL_WAITING_MESSAGE = 'Finish at Google in the new tab, then come back here.';
 type Recipient = Record<string, string>;
+
+// The Worker said this account is not on the list: sign out, and say why on the sign-in page.
+function signOutForLostAccess(setNotice: (notice: string) => void) {
+  setNotice(ACCESS_ENDED_MESSAGE);
+  void supabase?.auth.signOut();
+}
 
 type CampaignRecord = {
   id: string;
@@ -160,48 +174,38 @@ function Logo() {
   );
 }
 
-function GoogleMark() {
-  return (
-    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4Z" />
-      <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1a5.8 5.8 0 0 1-5.5-4H3.2v2.6A10 10 0 0 0 12 22Z" />
-      <path fill="#FBBC05" d="M6.5 14.1a6 6 0 0 1 0-4.2V7.3H3.2a10 10 0 0 0 0 9.4l3.3-2.6Z" />
-      <path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.8A9.7 9.7 0 0 0 3.2 7.3l3.3 2.6a5.8 5.8 0 0 1 5.5-4Z" />
-    </svg>
-  );
-}
-
-function Login({ onDemo }: { onDemo: () => void }) {
+function Login({ onDemo, notice }: { onDemo: () => void; notice: string }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  async function startOAuth() {
-    setLoading(true);
+  async function signIn(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
     setError('');
-    try {
-      if (!supabase || !isSupabaseConfigured) {
-        throw new Error('Add your Supabase URL and publishable key to .env.local first.');
-      }
+    if (!supabase || !isSupabaseConfigured) {
+      setError('Add your Supabase URL and publishable key to .env.local first.');
+      return;
+    }
+    if (email.trim() === '' || password === '') {
+      setError('Enter your email address and password.');
+      return;
+    }
 
-      const redirectTo =
-        import.meta.env.VITE_AUTH_REDIRECT_URL?.trim() || window.location.origin;
-      const scopes =
-        import.meta.env.VITE_GOOGLE_OAUTH_SCOPES?.trim() ||
-        'https://www.googleapis.com/auth/gmail.send';
-      const { error: oauthError } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo,
-          scopes,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
-        },
-      });
-      if (oauthError) throw oauthError;
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Unable to connect to Google.');
+    setLoading(true);
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (signInError) {
+        setError(
+          signInError.code === 'invalid_credentials'
+            ? 'That email and password do not match an account. Quick Emailer is private and not open to new accounts.'
+            : signInError.message || 'Unable to sign in.',
+        );
+      }
+    } catch {
+      setError('Unable to reach the sign-in service. Try again.');
+    } finally {
       setLoading(false);
     }
   }
@@ -217,7 +221,7 @@ function Login({ onDemo }: { onDemo: () => void }) {
         </div>
         <div className="trust-row">
           <ShieldCheck size={20} />
-          <span>Uses Gmail’s send-only permission. Your password is never shared.</span>
+          <span>Uses Gmail’s send-only permission. Your Google password is never shared with this app.</span>
         </div>
       </section>
 
@@ -225,13 +229,15 @@ function Login({ onDemo }: { onDemo: () => void }) {
         <div className="login-card">
           <div className="mobile-brand"><Logo /><span>Quick Emailer</span></div>
           <span className="eyebrow">WELCOME</span>
-          <h2>Connect your Gmail</h2>
-          <p className="login-intro">Sign in with the Google account you want to send from. One consent screen covers your account and Gmail send access.</p>
-          <button className="google-button" onClick={startOAuth} disabled={loading}>
-            <GoogleMark />
-            {loading ? 'Opening Google…' : 'Continue with Google'}
-          </button>
+          <h2>Sign in</h2>
+          <p className="login-intro">Use the email address and password for your Quick Emailer account. This is a private tool; new accounts are not available.</p>
+          <form className="login-form" onSubmit={signIn} noValidate>
+            <label>Email<input type="email" name="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+            <label>Password<input type="password" name="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+            <button type="submit" className="primary-button large" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
+          </form>
           {error && <div className="inline-error">{error}</div>}
+          {!error && notice && <div className="inline-error" data-testid="login-notice">{notice}</div>}
           <div className="login-divider"><span>or</span></div>
           <button className="text-button" onClick={onDemo}>Preview with sample data</button>
           <p className="terms">By continuing, you agree to use this tool only for recipients who expect to hear from you.</p>
@@ -241,7 +247,7 @@ function Login({ onDemo }: { onDemo: () => void }) {
   );
 }
 
-function Sidebar({ view, setView, onLogout, email }: { view: View; setView: (view: View) => void; onLogout: () => void; email: string }) {
+function Sidebar({ view, setView, onLogout, email, status }: { view: View; setView: (view: View) => void; onLogout: () => void; email: string; status: string }) {
   const [open, setOpen] = useState(false);
   const initials = email.slice(0, 2).toUpperCase();
   return (
@@ -254,9 +260,10 @@ function Sidebar({ view, setView, onLogout, email }: { view: View; setView: (vie
           <button className={view === 'dashboard' ? 'active' : ''} onClick={() => { setView('dashboard'); setOpen(false); }}><Gauge />Dashboard</button>
           <button className={view === 'emails' ? 'active' : ''} onClick={() => { setView('emails'); setOpen(false); }}><Mail />Emails</button>
           <button className={view === 'history' ? 'active' : ''} onClick={() => { setView('history'); setOpen(false); }}><History />Email history</button>
+          <button className={view === 'account' ? 'active' : ''} onClick={() => { setView('account'); setOpen(false); }}><UserRound />Account</button>
         </nav>
         <div className="sidebar-bottom">
-          <div className="connected-user"><div className="avatar">{initials}</div><div><strong>{email}</strong><span>Supabase + Gmail connected</span></div></div>
+          <div className="connected-user"><div className="avatar">{initials}</div><div><strong>{email}</strong><span>{status}</span></div></div>
           <button className="logout-button" onClick={onLogout}><LogOut size={17} /> Sign out</button>
         </div>
       </aside>
@@ -311,7 +318,7 @@ function Stepper({ current, setStep }: { current: number; setStep: (step: number
   );
 }
 
-function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEmail, onSent, onScheduled }: { demoMode: boolean; accessToken: string | null; providerToken: string | null; userId: string | null; senderEmail: string; onSent: (record: CampaignRecord) => void; onScheduled: (record: CampaignRecord) => void }) {
+function EmailWorkspace({ demoMode, accessToken, userId, senderEmail, gmailConnected, fromLabel, gmailMessage, gmailBusy, onConnectGmail, onGmailCheck, onSent, onScheduled }: { demoMode: boolean; accessToken: string | null; userId: string | null; senderEmail: string; gmailConnected: boolean; fromLabel: string; gmailMessage: string; gmailBusy: boolean; onConnectGmail: () => void; onGmailCheck: () => void; onSent: (record: CampaignRecord) => void; onScheduled: (record: CampaignRecord) => void }) {
   const [step, setStep] = useState(0);
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [fileName, setFileName] = useState('');
@@ -441,8 +448,8 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
     const deliveries: DeliveryResult[] = [];
     try {
       if (!demoMode) {
-        if (!accessToken || !providerToken || !userId) {
-          throw new Error('Your Supabase or Google session is unavailable. Sign out and reconnect Google.');
+        if (!accessToken || !userId || !gmailConnected) {
+          throw new Error('Gmail is not connected for this account yet.');
         }
         for (const row of recipients) {
           const renderedSubject = renderTemplate(subject, row);
@@ -452,7 +459,6 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
             headers: {
               Authorization: `Bearer ${accessToken}`,
               'Content-Type': 'application/json',
-              'X-Google-Access-Token': providerToken,
             },
             body: JSON.stringify({
               to: row.email,
@@ -483,6 +489,7 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
             sentAt: new Date().toISOString(),
           });
         }
+        onGmailCheck();
       } else {
         await new Promise((resolve) => window.setTimeout(resolve, 650));
         deliveries.push(...recipients.map((recipient) => ({
@@ -540,12 +547,12 @@ function EmailWorkspace({ demoMode, accessToken, providerToken, userId, senderEm
         {step === 1 && <UploadStep recipients={recipients} fileName={fileName} invalidCount={invalidCount} onBrowse={() => fileInput.current?.click()} onDropFile={(file) => void loadFile(file)} useSampleData={useSampleData} />}
         {step === 2 && <WriteStep subject={subject} setSubject={setSubject} body={body} setBody={setBody} previewBody={fullBody} signOffPicker={<SignOffPicker store={signOffStore} onChange={updateSignOffs} />} columns={columns} missing={missing} insertVariable={insertVariable} previewRow={previewRow} />}
         {step === 3 && <PreviewStep recipients={recipients} previewIndex={previewIndex} setPreviewIndex={setPreviewIndex} subject={subject} body={fullBody} />}
-        {step === 4 && <SendStep recipients={recipients} subject={subject} sendMode={sendMode} setSendMode={setSendMode} scheduledAt={scheduledAt} setScheduledAt={setScheduledAt} demoMode={demoMode} senderEmail={senderEmail} />}
+        {step === 4 && <SendStep recipients={recipients} subject={subject} sendMode={sendMode} setSendMode={setSendMode} scheduledAt={scheduledAt} setScheduledAt={setScheduledAt} demoMode={demoMode} fromLabel={fromLabel} needsGmail={!demoMode && !gmailConnected} gmailMessage={gmailMessage} gmailBusy={gmailBusy} onConnectGmail={onConnectGmail} />}
         <input ref={fileInput} hidden type="file" accept=".csv,text/csv" onChange={chooseFile} />
         {message && <div className={message.includes('Successfully') || message.includes('saved') || message.includes('complete') ? 'result-message success' : 'result-message'}>{message}</div>}
         <footer className="workspace-footer">
           <button className="secondary-button" onClick={() => setStep((current) => Math.max(0, current - 1))} disabled={step === 0}><ArrowLeft size={17} /> Back</button>
-          {step < 4 ? <button className="primary-button" onClick={nextStep}>{step === 0 ? 'Start with this template' : 'Continue'} <ArrowRight size={17} /></button> : <button className="primary-button" onClick={finishCampaign} disabled={sending}>{sending ? 'Sending…' : sendMode === 'later' ? 'Schedule email' : `Send ${recipients.length} email${recipients.length === 1 ? '' : 's'}`} <Send size={17} /></button>}
+          {step < 4 ? <button className="primary-button" onClick={nextStep}>{step === 0 ? 'Start with this template' : 'Continue'} <ArrowRight size={17} /></button> : <button className="primary-button" onClick={finishCampaign} disabled={sending || (sendMode === 'now' && !gmailConnected)}>{sending ? 'Sending…' : sendMode === 'later' ? 'Schedule email' : `Send ${recipients.length} email${recipients.length === 1 ? '' : 's'}`} <Send size={17} /></button>}
         </footer>
       </div>
     </section>
@@ -663,20 +670,136 @@ function PreviewStep({ recipients, previewIndex, setPreviewIndex, subject, body 
   return <div className="preview-step"><div className="preview-toolbar"><div><span className="step-kicker">STEP 4 OF 5</span><h2>Review each message</h2><p>This is exactly what Gmail will send.</p></div><div className="preview-nav"><button onClick={() => setPreviewIndex(Math.max(0, previewIndex - 1))} disabled={previewIndex === 0}><ChevronLeft /></button><span>{previewIndex + 1} of {recipients.length}</span><button onClick={() => setPreviewIndex(Math.min(recipients.length - 1, previewIndex + 1))} disabled={previewIndex >= recipients.length - 1}><ChevronRight /></button></div></div><div className="final-preview"><div className="final-preview-top"><div className="avatar large">{(row.name || row.email).slice(0, 1).toUpperCase()}</div><div><strong>{row.name || row.email}</strong><span>{row.email}</span></div></div><div className="subject-line"><span>Subject</span><strong>{renderTemplate(subject, row)}</strong></div><div className="mail-body roomy">{renderTemplate(body, row)}</div></div><div className="validation-strip"><CheckCircle2 /><div><strong>Ready to send</strong><span>{recipients.length} valid recipients and all variables match your CSV.</span></div></div></div>;
 }
 
-function SendStep({ recipients, subject, sendMode, setSendMode, scheduledAt, setScheduledAt, demoMode, senderEmail }: { recipients: Recipient[]; subject: string; sendMode: SendMode; setSendMode: (mode: SendMode) => void; scheduledAt: string; setScheduledAt: (value: string) => void; demoMode: boolean; senderEmail: string }) {
-  return <div className="send-step"><div><span className="step-kicker">STEP 5 OF 5</span><h2>Choose when to send</h2><p>Check the summary, then send immediately or schedule for later.</p></div><div className="send-summary"><div><span>From</span><strong>{demoMode ? 'Demo Gmail account' : senderEmail}</strong></div><div><span>Recipients</span><strong>{recipients.length}</strong></div><div><span>Subject</span><strong>{subject}</strong></div></div><div className="send-mode-grid"><button className={sendMode === 'now' ? 'selected' : ''} onClick={() => setSendMode('now')}><span><Send /></span><div><strong>Send now</strong><p>Start sending after final confirmation.</p></div><i>{sendMode === 'now' && <Check />}</i></button><button className={sendMode === 'later' ? 'selected' : ''} onClick={() => setSendMode('later')}><span><CalendarClock /></span><div><strong>Schedule for later</strong><p>Choose the date and local time.</p></div><i>{sendMode === 'later' && <Check />}</i></button></div>{sendMode === 'later' && <label className="schedule-field">Send date and time<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>}<div className="send-warning"><ShieldCheck /><span>{demoMode ? 'Preview mode is active. No real messages will leave Gmail.' : 'Once Gmail accepts a message it cannot be recalled from this app.'}</span></div></div>;
+function SendStep({ recipients, subject, sendMode, setSendMode, scheduledAt, setScheduledAt, demoMode, fromLabel, needsGmail, gmailMessage, gmailBusy, onConnectGmail }: { recipients: Recipient[]; subject: string; sendMode: SendMode; setSendMode: (mode: SendMode) => void; scheduledAt: string; setScheduledAt: (value: string) => void; demoMode: boolean; fromLabel: string; needsGmail: boolean; gmailMessage: string; gmailBusy: boolean; onConnectGmail: () => void }) {
+  return <div className="send-step"><div><span className="step-kicker">STEP 5 OF 5</span><h2>Choose when to send</h2><p>Check the summary, then send immediately or schedule for later.</p></div><div className="send-summary"><div><span>From</span><strong data-testid="send-from">{fromLabel}</strong></div><div><span>Recipients</span><strong>{recipients.length}</strong></div><div><span>Subject</span><strong>{subject}</strong></div></div>{needsGmail && <div className="gconn-notice" data-testid="gconn-notice"><div><strong>Gmail is not connected.</strong><span>Connect it once to send from your own address. Your draft stays here.</span>{gmailMessage && <em data-testid="gconn-notice-message">{gmailMessage}</em>}</div><button type="button" className="secondary-button" data-testid="gconn-notice-connect" onClick={onConnectGmail} disabled={gmailBusy}>{gmailBusy ? 'Opening Google…' : 'Connect Gmail'}</button></div>}<div className="send-mode-grid"><button className={sendMode === 'now' ? 'selected' : ''} onClick={() => setSendMode('now')}><span><Send /></span><div><strong>Send now</strong><p>Start sending after final confirmation.</p></div><i>{sendMode === 'now' && <Check />}</i></button><button className={sendMode === 'later' ? 'selected' : ''} onClick={() => setSendMode('later')}><span><CalendarClock /></span><div><strong>Schedule for later</strong><p>Choose the date and local time.</p></div><i>{sendMode === 'later' && <Check />}</i></button></div>{sendMode === 'later' && <label className="schedule-field">Send date and time<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>}<div className="send-warning"><ShieldCheck /><span>{demoMode ? 'Preview mode is active. No real messages will leave Gmail.' : 'Once Gmail accepts a message it cannot be recalled from this app.'}</span></div></div>;
+}
+
+function GmailPanel({ gmail, error, message, busy, onConnect, onDisconnect, onRetry }: { gmail: GmailStatus | null; error: string; message: string; busy: boolean; onConnect: () => void; onDisconnect: () => void; onRetry: () => void }) {
+  return (
+    <div className="workspace-panel account-panel gconn-panel" data-testid="gconn-panel">
+      <h2>Gmail</h2>
+      {error !== '' ? (
+        <>
+          <div className="inline-error" data-testid="gconn-error">Could not check the Gmail connection.</div>
+          <button type="button" className="secondary-button" data-testid="gconn-retry" onClick={onRetry}>Try again</button>
+        </>
+      ) : gmail === null ? (
+        <p className="gconn-note" data-testid="gconn-status">Checking the Gmail connection…</p>
+      ) : gmail.connected ? (
+        <>
+          <p data-testid="gconn-status">Connected as <strong>{gmail.email ?? 'your Gmail account'}</strong>.</p>
+          <p className="gconn-note">Emails are sent from this address. This app can only send; it cannot read your mail.</p>
+          <button type="button" className="secondary-button" data-testid="gconn-disconnect" onClick={onDisconnect} disabled={busy}>{busy ? 'Disconnecting…' : 'Disconnect'}</button>
+        </>
+      ) : (
+        <>
+          <p data-testid="gconn-status">Not connected.</p>
+          <p className="gconn-note">Connect once to send from your own Gmail address. You approve it on Google’s page; your Google password is never shared with this app.</p>
+          <button type="button" className="primary-button" data-testid="gconn-connect" onClick={onConnect} disabled={busy}>{busy ? 'Opening Google…' : 'Connect Gmail'}</button>
+        </>
+      )}
+      {message && <div className="gconn-message" data-testid="gconn-message">{message}</div>}
+    </div>
+  );
+}
+
+function AccountPage({ email, gmailPanel }: { email: string; gmailPanel: React.ReactNode }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+
+  async function changePassword(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setError('');
+    setDone(false);
+    if (!supabase) {
+      setError('Add your Supabase URL and publishable key to .env.local first.');
+      return;
+    }
+    if (current === '') {
+      setError('Enter your current password.');
+      return;
+    }
+    if (next.length < 8) {
+      setError('Use at least 8 characters for the new password.');
+      return;
+    }
+    if (next !== confirm) {
+      setError('The two new passwords do not match.');
+      return;
+    }
+    if (next === current) {
+      setError('The new password is the same as the current one.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error: checkError } = await supabase.auth.signInWithPassword({ email, password: current });
+      if (checkError) {
+        setError(
+          checkError.code === 'invalid_credentials'
+            ? 'The current password is not right.'
+            : checkError.message || 'Unable to check the current password.',
+        );
+        return;
+      }
+      const { error: updateError } = await supabase.auth.updateUser({ password: next });
+      if (updateError) {
+        setError(updateError.message || 'The password could not be changed.');
+        return;
+      }
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      setDone(true);
+    } catch {
+      setError('Unable to reach the sign-in service. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="page-content">
+      <header className="page-header compact"><div><span className="eyebrow">ACCOUNT</span><h1>Your account</h1><p>Signed in as {email}.</p></div></header>
+      {gmailPanel}
+      <div className="workspace-panel account-panel">
+        <form className="account-form" onSubmit={changePassword} noValidate>
+          <h2>Change password</h2>
+          <label>Current password<input type="password" name="current-password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} /></label>
+          <label>New password<input type="password" name="new-password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} /></label>
+          <label>Confirm new password<input type="password" name="confirm-password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} /></label>
+          <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Change password'}</button>
+        </form>
+        {error && <div className="inline-error account-message">{error}</div>}
+        {done && <div className="result-message success account-message">Password changed.</div>}
+      </div>
+    </section>
+  );
 }
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [checking, setChecking] = useState(Boolean(supabase));
   const [demoMode, setDemoMode] = useState(false);
-  const [view, setView] = useState<View>('emails');
+  const [view, setView] = useState<View>(gmailReturn ? 'account' : 'emails');
   const [history, setHistory] = useState<CampaignRecord[]>([]);
   const [scheduled, setScheduled] = useState<CampaignRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [selectedHistoryCampaignId, setSelectedHistoryCampaignId] = useState<string | null>(null);
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [gmailError, setGmailError] = useState('');
+  const [gmailMessage, setGmailMessage] = useState(gmailReturn ? GMAIL_RETURN_MESSAGES[gmailReturn] : '');
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailCheck, setGmailCheck] = useState(0);
+  // Shown on the sign-in page after the Worker said this account is not on the list and the person was signed out.
+  const [accessNotice, setAccessNotice] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -698,6 +821,16 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
       setChecking(false);
+      if (nextSession === null) {
+        // Signed out, however it happened: forget what was shown for the person who was signed in.
+        setView('emails');
+        setHistory([]);
+        setScheduled([]);
+        setHistoryError('');
+        setGmail(null);
+        setGmailError('');
+        setGmailMessage('');
+      }
     });
 
     return () => listener.subscription.unsubscribe();
@@ -722,6 +855,32 @@ export default function App() {
     return () => { active = false; };
   }, [session?.access_token, demoMode]);
 
+  useEffect(() => {
+    if (!session?.access_token || demoMode) return;
+    let active = true;
+    void fetchGmailStatus(session.access_token)
+      .then((status) => {
+        if (!active) return;
+        setGmail(status);
+        setGmailError('');
+        setAccessNotice('');
+        if (status.connected) setGmailMessage((current) => (current === GMAIL_WAITING_MESSAGE ? GMAIL_RETURN_MESSAGES.connected : current));
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof AccessEndedError) signOutForLostAccess(setAccessNotice);
+        else setGmailError('Could not check the Gmail connection.');
+      });
+    return () => { active = false; };
+  }, [session?.access_token, demoMode, gmailCheck]);
+
+  // The trip to Google happens in another tab, so look again whenever this tab is used again.
+  useEffect(() => {
+    const recheck = () => setGmailCheck((count) => count + 1);
+    window.addEventListener('focus', recheck);
+    return () => window.removeEventListener('focus', recheck);
+  }, []);
+
   async function logout() {
     if (!demoMode && supabase) await supabase.auth.signOut();
     setSession(null);
@@ -730,15 +889,60 @@ export default function App() {
     setHistory([]);
     setScheduled([]);
     setHistoryError('');
+    setGmail(null);
+    setGmailError('');
+    setGmailMessage('');
   }
 
-  if (checking) return <div className="loading-screen"><Logo /><span>Checking Gmail connection…</span></div>;
-  if (!session && !demoMode) return <Login onDemo={() => { setDemoMode(true); setView('emails'); }} />;
+  async function connectGmail() {
+    if (!session?.access_token || gmailBusy) return;
+    setGmailBusy(true);
+    setGmailMessage('');
+    try {
+      const inNewTab = await startGmailConnect(session.access_token);
+      if (inNewTab) setGmailMessage(GMAIL_WAITING_MESSAGE);
+    } catch (error) {
+      if (error instanceof AccessEndedError) signOutForLostAccess(setAccessNotice);
+      else setGmailMessage(error instanceof Error ? error.message : 'Could not start connecting Gmail.');
+    } finally {
+      setGmailBusy(false);
+    }
+  }
 
-  const senderEmail = demoMode
+  async function disconnectGmailNow() {
+    if (!session?.access_token || gmailBusy) return;
+    setGmailBusy(true);
+    setGmailMessage('');
+    try {
+      const { revoked } = await disconnectGmail(session.access_token);
+      setGmail({ connected: false, email: null });
+      setGmailMessage(revoked
+        ? 'Gmail disconnected.'
+        : 'Disconnected here. Google could not be told, so also remove Quick Emailer at myaccount.google.com/permissions.');
+    } catch (error) {
+      if (error instanceof AccessEndedError) signOutForLostAccess(setAccessNotice);
+      else setGmailMessage(error instanceof Error ? error.message : 'Could not disconnect Gmail.');
+    } finally {
+      setGmailBusy(false);
+    }
+  }
+
+  if (checking) return <div className="loading-screen"><Logo /><span>Checking sign-in…</span></div>;
+  if (!session && !demoMode) return <Login notice={accessNotice} onDemo={() => { setAccessNotice(''); setDemoMode(true); setView('emails'); }} />;
+
+  const accountEmail = demoMode
     ? 'demo@example.com'
-    : session?.user.email || 'Connected Google account';
-  const providerToken = session?.provider_token || null;
+    : session?.user.email || 'Your account';
+  // What is saved as the sender in the history: the connected Gmail address once there is one.
+  const senderEmail = !demoMode && gmail?.connected && gmail.email ? gmail.email : accountEmail;
+  const fromLabel = demoMode
+    ? 'Demo Gmail account'
+    : gmail === null
+      ? 'Checking…'
+      : gmail.connected
+        ? gmail.email ?? 'Your Gmail account'
+        : 'Not connected';
+  const gmailConnected = demoMode || gmail?.connected === true;
 
   function openHistory(campaignId?: string) {
     setSelectedHistoryCampaignId(campaignId ?? null);
@@ -747,12 +951,14 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar view={view} setView={setView} onLogout={logout} email={senderEmail} />
+      <Sidebar view={view} setView={setView} onLogout={logout} email={accountEmail} status={demoMode ? 'Demo mode' : 'Signed in'} />
       <main className="app-main">
         {view === 'dashboard' && <Dashboard history={history} scheduled={scheduled} loading={historyLoading} error={historyError} goToEmails={() => setView('emails')} openHistory={openHistory} />}
         {view === 'history' && session?.access_token && <EmailHistory accessToken={session.access_token} initialCampaignId={selectedHistoryCampaignId} />}
-        {view === 'history' && demoMode && <section className="page-content"><EmptyState icon={<Mail />} title="History is unavailable in demo mode" detail="Sign in with Google to save and retrieve recipient delivery records." /></section>}
-        {view === 'emails' && <EmailWorkspace key={demoMode ? 'demo' : session?.user.id ?? 'none'} demoMode={demoMode} accessToken={session?.access_token || null} providerToken={providerToken} userId={session?.user.id || null} senderEmail={senderEmail} onSent={(record) => setHistory((items) => [record, ...items])} onScheduled={(record) => setScheduled((items) => [record, ...items])} />}
+        {view === 'history' && demoMode && <section className="page-content"><EmptyState icon={<Mail />} title="History is unavailable in demo mode" detail="Sign in to save and retrieve recipient delivery records." /></section>}
+        {view === 'account' && !demoMode && session?.user.email && <AccountPage email={session.user.email} gmailPanel={<GmailPanel gmail={gmail} error={gmailError} message={gmailMessage} busy={gmailBusy} onConnect={() => void connectGmail()} onDisconnect={() => void disconnectGmailNow()} onRetry={() => setGmailCheck((count) => count + 1)} />} />}
+        {view === 'account' && demoMode && <section className="page-content"><EmptyState icon={<KeyRound />} title="Account is unavailable in demo mode" detail="Sign in to change your password." /></section>}
+        {view === 'emails' && <EmailWorkspace key={demoMode ? 'demo' : session?.user.id ?? 'none'} demoMode={demoMode} accessToken={session?.access_token || null} userId={session?.user.id || null} senderEmail={senderEmail} gmailConnected={gmailConnected} fromLabel={fromLabel} gmailMessage={gmailMessage} gmailBusy={gmailBusy} onConnectGmail={() => void connectGmail()} onGmailCheck={() => setGmailCheck((count) => count + 1)} onSent={(record) => setHistory((items) => [record, ...items])} onScheduled={(record) => setScheduled((items) => [record, ...items])} />}
       </main>
     </div>
   );

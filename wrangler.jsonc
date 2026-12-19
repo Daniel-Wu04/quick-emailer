@@ -1,4 +1,4 @@
-// Settings for the Worker: where its code is, how the pages are served next to it, and logging.
+// Settings for the Worker: where its code is, how the pages are served next to it, its database, and logging.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "quick-emailer",
@@ -10,5 +10,19 @@
     // Requests under /api/ always reach the Worker's code first, never the static files.
     "run_worker_first": ["/api/*"]
   },
+  // The Worker's own database. It holds each person's Gmail permission, encrypted (D19, D21).
+  // "database_id" is the live database on Cloudflare. "preview_database_id" is a stand-in that names the copy local
+  // development keeps on this computer. Create or update the tables with:
+  //   pnpm exec wrangler d1 migrations apply quick-emailer --local    (this computer)
+  //   pnpm exec wrangler d1 migrations apply quick-emailer --remote   (the live site)
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "quick-emailer",
+      "database_id": "1957e895-d890-4daa-9186-38fdd8344f6d",
+      "preview_database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "d1/migrations"
+    }
+  ],
   "observability": { "enabled": true }
 }

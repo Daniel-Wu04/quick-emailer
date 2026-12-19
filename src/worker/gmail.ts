@@ -1,12 +1,12 @@
-// The Gmail routes: whether the caller has a Google token, and sending one plain-text email through Gmail.
-// Both run only after the sign-in check, and every failure reply is JSON with a `detail` string.
-import { Hono } from "hono";
+// The Gmail route: sending one plain-text email through Gmail as the caller, with the Gmail permission they stored
+// through Connect Gmail (google.ts). It runs only after the sign-in check, and every failure reply is JSON with a
+// `detail` string.
+import { Hono, type Context } from "hono";
 import { requireUser, type AppEnv } from "./auth";
+import { type AccessTokenOutcome, getAccessToken, readGoogleSettings } from "./google";
 
 type SendRequest = { to: string; subject: string; body: string };
 
-// The Google token is sent on in a header, so only characters that are safe there are accepted.
-const GOOGLE_TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{1,4096}$/;
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // The recipient becomes the `To:` header. These limits keep one request to one recipient and no extra header.
 const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
@@ -21,7 +21,10 @@ const GMAIL_TIMEOUT_MS = 20_000;
 const CRLF = "\r\n";
 
 const INVALID_REQUEST = "The request must be JSON with to, subject and body.";
-const GOOGLE_TOKEN_MISSING = "The Google provider token is missing. Sign out and sign in with Google again.";
+const GMAIL_NOT_CONNECTED = "Gmail is not connected for this account. Connect Gmail on the Account page.";
+const GMAIL_ACCESS_ENDED = "Gmail access for this account has ended. Connect Gmail again on the Account page.";
+const NOT_CONNECTED_CODE = "gmail_not_connected";
+const GOOGLE_RENEWAL_FAILED = "Google could not renew Gmail access. Try again.";
 const GMAIL_UNAUTHORIZED = "Gmail authorization is invalid or lacks gmail.send permission.";
 const GMAIL_FAILED = "Gmail could not send the message.";
 const GMAIL_REPLY_UNREADABLE =
@@ -31,12 +34,6 @@ const encoder = new TextEncoder();
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-// Returns the Google token from its header, or null when it is missing or unusable.
-function readGoogleToken(header: string | undefined): string | null {
-  const token = (header ?? "").trim();
-  return GOOGLE_TOKEN_PATTERN.test(token) ? token : null;
 }
 
 // Standard base64 of some bytes. Works in slices so a large body does not overflow the call stack.
@@ -118,24 +115,36 @@ export function buildRawMessage(to: string, subject: string, body: string): stri
   return toBase64(encoder.encode(message)).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+// The reply when no access token could be had: not connected or ended (409), or Google could not renew it (502).
+function replyWithoutToken(c: Context<AppEnv>, outcome: Exclude<AccessTokenOutcome, { kind: "token" }>) {
+  switch (outcome.kind) {
+    case "not_connected":
+      return c.json({ detail: GMAIL_NOT_CONNECTED, code: NOT_CONNECTED_CODE }, 409);
+    case "ended":
+      return c.json({ detail: GMAIL_ACCESS_ENDED, code: NOT_CONNECTED_CODE }, 409);
+    case "temporary_failure":
+      return c.json({ detail: GOOGLE_RENEWAL_FAILED }, 502);
+  }
+}
+
+// Hands the message to Gmail with this access token. Returns null on a network failure or time-out.
+async function sendToGmail(accessToken: string, raw: string): Promise<Response | null> {
+  try {
+    return await fetch(GMAIL_SEND_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ raw }),
+      signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** The Gmail routes, served under /api/gmail. */
 export const gmail = new Hono<AppEnv>();
 
-gmail.get("/auth/status", requireUser, (c) => {
-  const user = c.get("user");
-  return c.json({
-    connected: readGoogleToken(c.req.header("X-Google-Access-Token")) !== null,
-    user_id: user.id,
-    email: user.email,
-  });
-});
-
 gmail.post("/messages", requireUser, async (c) => {
-  const googleToken = readGoogleToken(c.req.header("X-Google-Access-Token"));
-  if (googleToken === null) {
-    return c.json({ detail: GOOGLE_TOKEN_MISSING }, 401);
-  }
-
   let payload: unknown;
   try {
     payload = await c.req.json();
@@ -152,15 +161,26 @@ gmail.post("/messages", requireUser, async (c) => {
   const { to, subject, body } = parsed.message;
   const raw = buildRawMessage(to, subject, body);
 
-  let response: Response;
-  try {
-    response = await fetch(GMAIL_SEND_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${googleToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ raw }),
-      signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS),
-    });
-  } catch {
+  const checked = await readGoogleSettings(c.env);
+  if (!checked.ok) {
+    return c.json({ detail: checked.detail }, 503);
+  }
+  const userId = c.get("user").id;
+
+  let access = await getAccessToken(checked.settings, userId);
+  if (access.kind !== "token") {
+    return replyWithoutToken(c, access);
+  }
+  let response = await sendToGmail(access.token, raw);
+  // A 401 means Gmail did not take the message, so one more try with a token just renewed cannot send it twice.
+  if (response !== null && response.status === 401 && !access.renewed) {
+    access = await getAccessToken(checked.settings, userId, true);
+    if (access.kind !== "token") {
+      return replyWithoutToken(c, access);
+    }
+    response = await sendToGmail(access.token, raw);
+  }
+  if (response === null) {
     return c.json({ detail: GMAIL_FAILED }, 502);
   }
 

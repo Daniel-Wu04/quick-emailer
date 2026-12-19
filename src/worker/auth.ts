@@ -1,9 +1,17 @@
-// The sign-in check: reads the caller's Supabase token and asks Supabase Auth which user it belongs to.
-// A request that fails the check ends here with a JSON reply whose `detail` says why.
+// The sign-in check: reads the caller's Supabase token, asks Supabase Auth which user it belongs to, then asks the
+// hosted allow list whether that user may use the app. A request that fails the check ends here with a JSON reply
+// whose `detail` says why.
 import { createMiddleware } from "hono/factory";
 
 /** The Worker's settings. Optional, because nothing guarantees they were set where it runs. */
-export type Bindings = { SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string };
+export type Bindings = {
+  SUPABASE_URL?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GMAIL_STORE_KEY?: string;
+  DB?: D1Database;
+};
 /** The caller, as Supabase Auth describes them. */
 export type SignedInUser = { id: string; email: string | null };
 /** The types shared by the app and its routes: the settings, and the caller once signed in. */
@@ -38,7 +46,50 @@ async function readUser(response: Response): Promise<SignedInUser | null> {
   return { id, email: typeof email === "string" ? email : null };
 }
 
-/** Lets a request through only when Supabase Auth confirms its token, and stores the caller as `user`. */
+// The allow list's verdict on the caller: on it, not on it, the token refused, or no usable answer.
+type ListVerdict = "listed" | "not_listed" | "token_refused" | "no_answer";
+
+// Reads the list's 200 reply: exactly `true` or `false` as JSON, or "no_answer" for any other body.
+async function readListed(response: Response): Promise<ListVerdict> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return "no_answer";
+  }
+  if (payload === true) return "listed";
+  if (payload === false) return "not_listed";
+  return "no_answer";
+}
+
+// Asks the hosted allow list (`public.is_listed()`) about the token's owner; never throws.
+async function askList(supabaseUrl: string, publishableKey: string, token: string): Promise<ListVerdict> {
+  let response: Response;
+  try {
+    const headers = new Headers({
+      Authorization: `Bearer ${token}`,
+      apikey: publishableKey,
+      "Content-Type": "application/json",
+    });
+    response = await fetch(`${supabaseUrl}/rest/v1/rpc/is_listed`, {
+      method: "POST",
+      headers,
+      body: "{}",
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+    });
+  } catch {
+    return "no_answer";
+  }
+  if (response.status === 401) return "token_refused";
+  // Any other status, 403 included (the database refused the call), is a server fault, never "not listed".
+  if (response.status !== 200) return "no_answer";
+  return readListed(response);
+}
+
+/**
+ * Lets a request through only when Supabase Auth confirms its token and the allow list answers that the caller is on
+ * it, and stores the caller as `user`. Without a usable answer from the list the request is refused (fail closed).
+ */
 export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   const token = readBearerToken(c.req.header("Authorization"));
   if (token === null) {
@@ -72,6 +123,17 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   const user = response.ok ? await readUser(response) : null;
   if (user === null) {
     return c.json({ detail: "Supabase Auth could not verify the session." }, 503);
+  }
+
+  const verdict = await askList(supabaseUrl, publishableKey, token);
+  if (verdict === "token_refused") {
+    return c.json({ detail: "The Supabase session is invalid or expired." }, 401, ASK_FOR_BEARER);
+  }
+  if (verdict === "not_listed") {
+    return c.json({ detail: "This account does not have access to Quick Emailer.", code: "not_listed" }, 403);
+  }
+  if (verdict !== "listed") {
+    return c.json({ detail: "The access list could not be checked. Try again." }, 503);
   }
 
   c.set("user", user);

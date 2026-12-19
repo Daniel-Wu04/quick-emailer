@@ -1,4 +1,9 @@
-# Local settings for the Worker. Copy this file to .dev.vars and fill in the two values.
-# They are the same two public values the pages use (see .env.example).
+# Local settings for the Worker. Copy this file to .dev.vars and fill in the five values.
+# The first two are the same two public values the pages use (see .env.example).
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_PUBLISHABLE_KEY=sb_publishable_your-key
+# From the Google Cloud console: the OAuth client's ID and secret. The secret is never put in the pages.
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-client-secret
+# The key that seals stored Gmail permissions: 32 random bytes as base64. Make one with: openssl rand -base64 32
+GMAIL_STORE_KEY=replace-with-the-output-of-openssl-rand-base64-32
