@@ -108,3 +108,110 @@ The prototype was built together with Ryan Zhou.
 - The Worker's generated types file (`worker-configuration.d.ts`) is
   committed, so a fresh checkout type-checks without an extra step. It is
   never edited by hand.
+
+## 2026-12-17
+
+### D11. One hosted Supabase project, changed only through migration files
+
+The app uses one Supabase project on the Free plan. Its tables are created
+only by the files in `supabase/migrations`. A file is applied through the
+AI assistant's Supabase connector, which records it in the project under
+a time stamp of its own; the file is then renamed to that time stamp.
+
+Why: the project and the folder then list the same names, so "what is in
+the database" is answered by reading the folder. The first two files were
+checked this way: the text the project recorded is identical to the text
+of the files.
+
+Turned down: pushing the files with Supabase's command-line tool. It
+keeps a file's original name, but it needs a separate sign-in on every
+machine, and the connector was already signed in. The two methods keep
+the same record, so the tool can take over later without redoing anything.
+
+What the Free plan costs: a project with little database activity over a
+week is paused after a warning email, and can be restored for 90 days.
+Two active projects are allowed per account. Pausing matters once emails
+are scheduled ahead (D7, step 6) and is looked at then.
+
+Sources: Supabase's pages on
+[project pausing](https://supabase.com/docs/guides/platform/free-project-pausing)
+and [billing](https://supabase.com/docs/guides/platform/billing-faq).
+
+### D12. The addresses on the list live only in the database
+
+D2's list is a table, `allowed_emails`. The migration creates the table
+and the check that reads it; the addresses themselves are added as rows
+and never appear in this repository.
+
+Why: the repository is public and the list names real people. It is also
+what D2 asked for: adding or removing a person is a row, with nothing to
+commit or deploy.
+
+The check runs only when a user record is about to be created. Removing a
+row does not sign out someone who already has a record, which is why D2
+also has the server check the table on every call.
+
+### D13. A Google Cloud project of its own
+
+"Continue with Google" uses a sign-in client in a new Google Cloud
+project made for Quick Emailer, not the one the prototype used.
+
+What that brings: the 100-person cap from D5 is counted per Google
+project for its whole lifetime, so this one starts at zero, and nothing
+is shared with the prototype.
+
+What it costs: the setup is done again from the start (the Gmail API
+switched on, the sign-in screen filled in, the send-mail permission
+added, the app set to "in production"). No charge: the Gmail API's
+standard tier is free.
+
+Turned down: adding a second client to the prototype's project, which
+would have been one form.
+
+Sources: Google's pages on
+[app audience](https://support.google.com/cloud/answer/15549945) and
+[Gmail API quota](https://developers.google.com/workspace/gmail/api/reference/quota).
+
+### D14. The Google app is published when the site goes online
+
+D5 stands, but its switch is flipped later. Until the app is online the
+Google app stays in "testing", with the people who need it added as test
+users.
+
+Why: Google keeps "Publish app" greyed out until the app has a home page
+address and a privacy policy address, and its help page says both are
+required for an external app in production. Neither exists before the
+site is online. Nothing is lost meanwhile: the seven-day expiry of
+"testing" only matters once the app can keep someone connected for
+longer than an hour (D7, step 4).
+
+What this adds to D7, step 3: a line on the home page saying what the app
+does, a short privacy page linked from it, `danielwu.me` entered as the
+authorized domain, and then "Publish app".
+
+Turned down: putting the app online first, with its history screen not
+yet moved, only to unlock the button.
+
+Source: Google's page on
+[app branding](https://support.google.com/cloud/answer/15549049).
+
+### D15. Recipients come from Google Drive, after the app is online
+
+Today the recipient list is a CSV file: downloaded as a template in step
+one, uploaded again in step two. It will instead live in Google Drive:
+the app creates the template as a Google Sheet in the person's Drive and
+opens it, and a sheet is later picked from Drive inside the app. The CSV
+upload stays as a fallback.
+
+Why: the person is already signed in with Google and sends through
+Gmail, so keeping the list in the same account makes one system instead
+of a detour through the Downloads folder.
+
+The app asks only for the Drive permission that covers files it created
+or the person picked, never the whole Drive. Broader Drive permissions
+would need a paid security review by Google. This classification is to
+be confirmed on Google's page before the build.
+
+Order: after D7's step 3. The privacy page written for step 3 already
+says what the app does with Drive, so it is not rewritten later. The
+design of the two buttons is settled in its own round before any build.
