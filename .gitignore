@@ -12,6 +12,10 @@ storage/
 *.pem
 *.key
 
+# --- Local working notes: never commit ---
+.claude/
+CLAUDE.local.md
+
 # --- Python ---
 venv/
 .venv/
