@@ -49,9 +49,10 @@ const GMAIL_WAITING_MESSAGE = 'Finish at Google in the new tab, then come back h
 type Recipient = Record<string, string>;
 
 // The Worker said this account is not on the list: sign out, and say why on the sign-in page.
+// Only this browser is signed out, here and in logout: the planner uses the same account and must stay signed in.
 function signOutForLostAccess(setNotice: (notice: string) => void) {
   setNotice(ACCESS_ENDED_MESSAGE);
-  void supabase?.auth.signOut();
+  void supabase?.auth.signOut({ scope: 'local' });
 }
 
 type CampaignRecord = {
@@ -887,7 +888,7 @@ export default function App() {
   }, []);
 
   async function logout() {
-    if (!demoMode && supabase) await supabase.auth.signOut();
+    if (!demoMode && supabase) await supabase.auth.signOut({ scope: 'local' });
     setSession(null);
     setDemoMode(false);
     setView('emails');
